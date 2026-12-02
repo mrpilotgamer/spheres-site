@@ -1,12 +1,12 @@
 /* Spheres Character Sheet: checks the script policy (tools/csp.js) against the page.
-   Serves public/ with the policy ENFORCED (stricter than the report-only mode the site uses for now) and checks that:
-   the sheet's own scripts run (the hashes match), Firebase's scripts load, nothing the sheet does is blocked while
-   clicking around, and a script slipped into the page (the kind of injection the policy is for) is blocked.
+   Serves public/ with the policy (enforced on the live site since 2026-12-02) and checks that: the sheet's own scripts run
+   (js/*.js and lib/libs.js, from the site itself), Firebase's scripts load, nothing the sheet does is blocked while clicking
+   around, and a script slipped into the page (the kind of injection the policy is for) is blocked.
 
      npm i --no-save firebase@10.12.2      (Firebase's own files are served locally: no network needed)
      node tests/csp-check.js
 
-   Sign-in itself can't be tested here (it needs Google's real servers): that's what report-only mode on the live site is for. */
+   Sign-in itself can't be tested here (it needs Google's real servers): try it on the live site after a policy change. */
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium } = require('playwright');
 const { policy } = require('../tools/csp.js');
@@ -19,7 +19,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
 
 (async () => {
   const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8'), P = policy(html);
-  check('the policy names both of the sheet’s own scripts', P.scripts, 2);
+  check('the page has no inline scripts left (the policy allows only files: its own, Firebase’s, Google sign-in’s)', P.scripts, 0);
   const server = http.createServer((q, r) => {
     const f = path.join(PUB, decodeURIComponent(q.url.split('?')[0]).replace(/^\/$/, '/index.html'));
     if (!f.startsWith(PUB)) { r.writeHead(403); r.end(); return; }

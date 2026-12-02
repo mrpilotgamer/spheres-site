@@ -16,7 +16,7 @@ Game: **Pathfinder 1e with Spheres of Power, Might and Guile** (Drop Dead Studio
 | Live site | https://spheres-character-sheet.web.app |
 | Firebase project | `spheres-character-sheet` (console.firebase.google.com, owner's Google account) |
 | Hosting folder | Google Cloud Shell, `~/spheres-site` (shell.cloud.google.com) |
-| The sheet | `~/spheres-site/public/index.html`, the same file as `Spheres_Character_Sheet.html` |
+| The sheet | `~/spheres-site/public/index.html` (HTML and CSS) and its code in `~/spheres-site/public/js/` (since 2026-12-02; before, one file, `Spheres_Character_Sheet.html`) |
 | Database rules | `~/spheres-site/firestore.rules` |
 | Firebase settings | `~/spheres-site/firebase.json`, `~/spheres-site/.firebaserc` |
 | Rules libraries (2026-12-01) | `~/spheres-site/public/lib/libs.js`: base sphere abilities, classes, Alteration traits, Workshop items, persona tropes (deployed with the site; a saved sheet carries a copy) |
@@ -33,8 +33,9 @@ files" section below), then unzip it and run `firebase login --no-localhost`.
 ## Updating the site
 
 **Once the GitHub repository is set up (see "GitHub and automatic deploys" below), this is the normal way:** on
-github.com, open the repository, go into `public/`, choose **Add file → Upload files**, drop in the new sheet *renamed to*
-`index.html`, and click **Commit changes**. The **Actions** tab then runs the checks (about 3 minutes) and, if they all
+github.com, open the repository, go into the folder of the file that changed (`public/js/` for the code since 2026-12-02,
+`public/` for `index.html`, `public/lib/` for the rules libraries), choose **Add file → Upload files**, drop in the changed
+file(s) with the same name(s), and click **Commit changes**. The **Actions** tab then runs the checks (about 3 minutes) and, if they all
 pass, puts it live. A red ✗ means a check failed and nothing changed on the site; click it to see which. The Cloud Shell
 steps below still work as a fallback.
 
@@ -202,13 +203,15 @@ isn't there); every automatic wait times out after 15 s (`TIMEOUT`). Three fixed
 NOT happen: 300 ms after opening Talents ("nothing is fetched until a row opens"), 4.8 s for the share-link edit ("isn't saved into your
 characters": the page's own 1.2 s cloud and 4 s history timers must have run), and 300 ms for "a saved file that matches this browser's copy
 opens without asking". `SHEET_FILE=/path/to/page.html node tests/check.js` runs the checks against another copy of the page (a copy with
-`amod` off by one made 93 checks fail; put `talents` and `lib` links beside the copy). Run time went from about 7 minutes (15 on a slow day) to about
+`amod` off by one made 93 checks fail; put `js`, `talents` and `lib` links beside the copy). Run time went from about 7 minutes (15 on a slow day) to about
 95 seconds; 6 runs in a row, 2 pairs at the same time and 3 copies squeezed onto one CPU core all passed.
 
-Script blocks inside, in order:
+Scripts, in order (since 2026-12-02 the code is in `public/js/`; before that the Firebase module and the main script were inline,
+and the main script was one IIFE):
 1. `#savedState`: a JSON slot. **Save file** writes the character in here, so a downloaded file
    reopens with that character.
-2. **Firebase module** (`type="module"`). It only runs on http(s), and it defines `window.SheetCloud`
+2. **Firebase, `js/cloud.js`** (until 2026-12-02 an inline module; now a plain script wrapped in a function, loaded last with
+   `defer`, so it still runs after the other scripts). It only runs on http(s), and it defines `window.SheetCloud`
    (`signIn`, `signOut`, `onUser`, `list`, `get`, `put`, `del`). The config is here; it isn't a secret.
    The SDK is version 10.12.2 from `https://www.gstatic.com/firebasejs/10.12.2/`.
 3. **Rules libraries** (2026-12-01: moved out of the page into `public/lib/libs.js`, `window.SHEET_LIBS = {traitLib, classLib,
@@ -224,7 +227,7 @@ Script blocks inside, in order:
    - `#persLib` (about 23 KB): persona tropes and quirks.
    - `#baseLib` (about 293 KB): base sphere abilities pulled from the wiki for 70 spheres (OGL text),
      keyed by lowercase sphere name: `{n:name, k:'magic'|'combat'|'skill', a:[[ability, markdown], …]}`.
-4. **The main script** (classic IIFE), in sections:
+4. **The main scripts, `js/engine.js` … `js/boot.js`** (plain scripts sharing one scope; the README has the file list), in sections:
    - **Rules engine (no DOM):** `derive(ch)` computes every number into `D`, keeps a breakdown per
      stat in `D.bd[key]`, and puts situational bonuses in `D.sit`.
    - **Formula parser:** `fParse` / `evalF` handle plain-language formulas like "hd, minimum 3" and
@@ -345,6 +348,10 @@ Script blocks inside, in order:
 - **Database rules:** a signed-in player can only read and write their own
   `users/{uid}/characters/*`, and the character must be either `z` under 1,000,000 bytes or
   `json` under 900,000 characters. Parties and share links have their own rules (see "Share links and parties").
+
+**File size after the scripts moved out (2026-12-02):** `index.html` 27 KB (7 KB gzipped); `js/*.js` 965 KB together (about
+309 KB gzipped, eleven files of 17–200 KB); `lib/libs.js` as below. Each file is cached on its own, so a deploy re-sends only
+what changed (with `no-cache`, the browser checks each one; unchanged files answer "not modified").
 
 **File size after the libraries moved out (2026-12-01):** `index.html` 982 KB raw, about 311 KB gzipped (it was 1.47 MB /
 435 KB); `lib/libs.js` 488 KB raw, about 126 KB gzipped. The total a first visit downloads is the same; what changes is that a
@@ -644,8 +651,8 @@ this file (newest first); an item below names the changelog entry with its detai
   - **Joins per invite code:** limit how many characters can join with one code (needs a server function).
 
 - **Smaller open points (gathered 2026-11-19 from the changelog entries named in brackets):**
-  - **Script policy:** the Content-Security-Policy `script-src` list goes out **report-only** (browsers block nothing). Switching
-    it to enforcing is not done; watch the console on the live site first. (Feature batch 3; Review fixes, 2026-11-09.)
+  - ~~**Script policy:** report-only~~: enforced since 2026-12-02 (see "Scripts in their own files" in the Changelog). Sign-in
+    can only be tried on the live site: check it after each policy change.
   - **Roll20 macros:** not yet tested in a real Roll20 game; the Skills macro is the likeliest to need a fix. (Roll20 export.)
   - **Free-plan savers not done:** compressing the copies on the device. (Free-plan savers; Compressed account saves.) The
     per-user index document was done 2026-11-22 (Smaller database copies).
@@ -894,6 +901,42 @@ const firebaseConfig = {
 
 Moved here from "Open items and ideas" on 2026-11-19, word for word. Entry dates are when the work was done; the order is
 roughly newest first, as it was kept. Anything still open from these entries is listed under "Open items and ideas".
+
+- **Scripts in their own files, script policy enforced (2026-12-02, owner's request; stage 2 of splitting the page).** Nothing on
+  screen changes. `index.html` is now the HTML and the CSS (27 KB); the code moved, byte for byte, into `public/js/`.
+  - **Files** (plain scripts, one shared scope, "option A"): `engine core play build companions talents gear actions levelup boot`
+    (the old main script cut at ten section boundaries, 30–200 KB each; the README lists what is in each), then `cloud.js`. The
+    old IIFE wrapper is gone, so the 924 top-level names are globals; none clashes with a browser global (checked), and nothing
+    at the top level used `this`. Only 5 start-up statements used a later name, all within one file, so the order above works.
+  - **`cloud.js`** was the inline module: a module can't load from a `file://` page, so it is a plain script inside
+    `(function(){ … })()` (its names stay private), with `defer` and placed last, so it runs after the others as the module did.
+    It now starts only when `LIBS_OK` is true.
+  - **No library, no start:** a plain script can't `return` at the top, so `engine.js` sets `LIBS_OK`; without the libraries the
+    scripts load with empty ones, `boot()` returns before opening anything, there is no `SheetEngine`, and `cloud.js` doesn't start.
+  - **Save file** (`pageSrc()` in core.js, `saveFileFlow` in actions.js): the page's source can't be copied at start-up any more
+    (core.js runs before the later script tags are read), so it is built when saving: a copy of the live page, with the `<html>`
+    and `<body>` attributes and the header, tab bar, main, toast and print view put back as they were at load (`PAGE0`, taken in
+    core.js), only the sheet's own parts kept, and each `js/*.js` tag replaced by the file's text in a `<script data-sheet="js/…">`
+    element. The text comes from `fetch(src, {cache:'force-cache'})`: on the website that is the browser's copy, the same files
+    the page is running. A saved file already holds `data-sheet` scripts and keeps them, so saving again gives the same page.
+    **Trade-off (agreed):** `index.html` opened straight from the folder (`file://`) can't fetch its own files, so Save file says
+    so ("works on the website, or in a sheet that was itself saved with Save file") and takes back its log line. Saved pages are
+    still about 1.5 MB. A script file must never contain `</script` (talents-check.js checks).
+  - **Script policy enforced:** with no inline scripts left, `script-src` is `'self'` plus gstatic (Firebase) and apis.google.com
+    (sign-in), with no hashes, so it doesn't change when the code does. `tools/csp.js` (`MODE = 'enforce'`, `frame-ancestors` now
+    part of the policy, `--write` replaces rather than appends) wrote it into `firebase.json` and `firebase.emulators.json`; the
+    deploy step that wrote it before each deploy is gone. Rollback: `MODE = 'report-only'`, `--write` both configs, deploy.
+    **Check sign-in on the live site after this deploy** (it can't be tested here: it needs Google's servers).
+  - Hosting: `/js/**` is `Cache-Control: no-cache`, like the page and `lib/`.
+  - Tests: `talents-check.js` +4 (the script tags and their order, `public/js` holds exactly those files, no `</script` in them,
+    strict mode); `config-check.js` +5 (enforced, both configs match `tools/csp.js`, script-src, `no-cache` on js/ and lib/; the
+    "emulator config never points at the real project" check now skips the headers, which name the live site for sign-in);
+    `csp-check.js` expects no inline scripts; `check.js` +7: Save file runs from public/ over http (a small server, `serve()`)
+    and its download carries the eleven files in order, each unchanged, no `src=` tag, empty drawing areas; saving again gives
+    the same page; Save file from a `file://` page explains and downloads nothing; the hand-made saved pages inline the scripts
+    like a real one; `SPH_CAST` and `CW_PZ` are read from the script files.
+    Runs: check.js 665, engine-check 357, talents-check 76, config-check 19, csp-check 6, rules-check 132, party-check 47,
+    save-check 24, all passed.
 
 - **Rules libraries in their own file (2026-12-01, owner's request; stage 1 of splitting the page).** The five data blocks
   (`#traitLib #classLib #wsLib #persLib #baseLib`, about 490 KB) moved, byte for byte, from `index.html` into

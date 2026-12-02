@@ -4,8 +4,8 @@ This repository holds two kinds of material, under two different licences.
 
 ## 1. The sheet itself: Creative Commons Attribution 4.0
 
-The sheet's code and design (the HTML, CSS and JavaScript in `public/index.html`; not the rules
-libraries listed below), the build script in `tools/`, the tests in `tests/`, the Firebase settings and the
+The sheet's code and design (the HTML and CSS in `public/index.html` and the JavaScript in
+`public/js/`; not the rules libraries listed below), the build script in `tools/`, the tests in `tests/`, the Firebase settings and the
 notes are licensed under [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/).
 
 You may copy, share, change and build on them, for any purpose, as long as you credit
