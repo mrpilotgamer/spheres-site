@@ -121,7 +121,7 @@ check('path parts at their table levels: Wraith’s Path of the Anima 1/2/4/8/14
   'Path Sphere@1, Path Possession@2, Path Skill@4, Improved Path Possession@8, Greater Path Possession@14 | Path Benefit@1, Path Power@1, Path Mastery@20');
 check('Commander has Administrator (a page saved from the live wiki, tools/wiki-extra/)', (cread('commander.json').a || []).some(a => a[0] === 'Administrator'));
 check('Sphere Wizard is in wizard.json, a class file with no base features', (() => { const W = cread('wizard.json'); return W.pz === 1 && !W.f.length && W.a.some(a => a[0] === 'Sphere Wizard'); })());
-const pzList = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8').match(/var CW_PZ=(\[[^\]]*\])/)[1].replace(/'/g, '"'));
+const pzList = JSON.parse(fs.readFileSync(path.resolve(__dirname, '..', 'public', 'js', 'talents.js'), 'utf8').match(/var CW_PZ=(\[[^\]]*\])/)[1].replace(/'/g, '"'));
 check('the sheet’s CW_PZ list is the Paizo classes with a conversion file', pzList.slice().sort().join(' '), cslugs.filter(s => CI.classes[s].pz).sort().join(' '));
 const csize = fs.readdirSync(CDIR).reduce((a, f) => a + fs.statSync(path.join(CDIR, f)).size, 0);
 check('all class files together under 6 MB', csize < 6 * 1048576, (csize / 1048576).toFixed(1) + ' MB');
@@ -135,9 +135,18 @@ check('all class files together under 6 MB', csize < 6 * 1048576, (csize / 10485
   const kinds = L ? ['traitLib', 'classLib', 'wsLib', 'persLib', 'baseLib'].map(n => n + ':' + (Array.isArray(L[n]) ? 'list' : L[n] && typeof L[n] === 'object' ? 'map' : 'missing')).join(' ') : '';
   check('…with its five libraries', kinds, 'traitLib:map classLib:list wsLib:map persLib:list baseLib:map');
   check('…and enough in them (130+ classes, 60+ base spheres)', !!L && L.classLib.length >= 130 && Object.keys(L.baseLib).length >= 60, L ? L.classLib.length + ' classes, ' + Object.keys(L.baseLib).length + ' base spheres' : '');
-  /* the order matters: the slot (empty here: only saved files fill it), then the file, then the main script */
-  const iSlot = page.indexOf('<script type="application/json" id="sheetLibs">null</script>'), iTag = page.indexOf('<script src="lib/libs.js"></script>'), iMain = page.indexOf('<script>\n(function(){');
-  check('index.html: an empty #sheetLibs slot, then the lib/libs.js tag, then the main script', iSlot > 0 && iSlot < iTag && iTag < iMain, [iSlot, iTag, iMain].join(', '));
+  /* the order matters: the slot (empty here: only saved files fill it), then the libraries, then the scripts (2026-12-02) */
+  const iSlot = page.indexOf('<script type="application/json" id="sheetLibs">null</script>'), iTag = page.indexOf('<script src="lib/libs.js"></script>'), iMain = page.indexOf('<script src="js/engine.js"></script>');
+  check('index.html: an empty #sheetLibs slot, then the lib/libs.js tag, then the scripts', iSlot > 0 && iSlot < iTag && iTag < iMain, [iSlot, iTag, iMain].join(', '));
+  /* the page's scripts (2026-12-02): files in js/, in this order, cloud.js last with defer; nothing inline that runs */
+  const tags = [...page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)].map(m => m[1].trim()).filter(a => !/type="application\/json"/.test(a));
+  const JS = ['engine', 'core', 'play', 'build', 'companions', 'talents', 'gear', 'actions', 'levelup', 'boot'];
+  check('index.html loads lib/libs.js, the ten scripts in order, then cloud.js (defer)', tags.join(' '), ['src="lib/libs.js"'].concat(JS.map(n => 'src="js/' + n + '.js"'), ['defer src="js/cloud.js"']).join(' '));
+  const files = fs.readdirSync(path.join(PUB, 'js')).filter(f => /\.js$/.test(f)).sort();
+  check('public/js holds exactly those files', files.join(' '), JS.concat(['cloud']).map(n => n + '.js').sort().join(' '));
+  /* a saved page puts each file's text inside a <script> element: "</script" in one would end it early */
+  check('no script file contains “</script”', files.filter(f => /<\/script/i.test(fs.readFileSync(path.join(PUB, 'js', f), 'utf8'))).join(', '), '');
+  check('every main script is in strict mode, and cloud.js keeps its names to itself', JS.every(n => /^"use strict";$/m.test(fs.readFileSync(path.join(PUB, 'js', n + '.js'), 'utf8'))) && /^\(function\(\)\{\n"use strict";/m.test(fs.readFileSync(path.join(PUB, 'js', 'cloud.js'), 'utf8')));
   check('index.html has no library left inline (they are in lib/libs.js)', !/id="(traitLib|classLib|wsLib|persLib|baseLib)"/.test(page));
   check('index.html has no character inside (#savedState is null)', /<script type="application\/json" id="savedState">null<\/script>/.test(page));
 }

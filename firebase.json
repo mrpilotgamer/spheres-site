@@ -25,7 +25,7 @@
         "headers": [
           {
             "key": "Content-Security-Policy",
-            "value": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+            "value": "default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; frame-ancestors 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com https://www.gstatic.com; frame-src 'self' https://spheres-character-sheet.firebaseapp.com https://spheres-character-sheet.web.app https://accounts.google.com https://apis.google.com; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'"
           }
         ]
       },
@@ -34,7 +34,7 @@
         "headers": [
           {
             "key": "Content-Security-Policy",
-            "value": "frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+            "value": "default-src 'self'; script-src 'self' https://www.gstatic.com https://apis.google.com; frame-ancestors 'self'; connect-src 'self' https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.googleapis.com https://apis.google.com https://www.gstatic.com; frame-src 'self' https://spheres-character-sheet.firebaseapp.com https://spheres-character-sheet.web.app https://accounts.google.com https://apis.google.com; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; object-src 'none'; base-uri 'none'; form-action 'none'"
           }
         ]
       },
@@ -84,6 +84,15 @@
       },
       {
         "source": "/lib/**",
+        "headers": [
+          {
+            "key": "Cache-Control",
+            "value": "no-cache"
+          }
+        ]
+      },
+      {
+        "source": "/js/**",
         "headers": [
           {
             "key": "Cache-Control",

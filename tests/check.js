@@ -23,6 +23,15 @@ function check(what, got, want) {
   console.log((ok ? '  ok   ' : '  FAIL ') + what + (ok ? '' : `: got "${got}", expected "${want}"`));
 }
 
+/* the page's script files (public/js/, 2026-12-02), in the order index.html loads them, and their text run together */
+const JS_ORDER = ['engine', 'core', 'play', 'build', 'companions', 'talents', 'gear', 'actions', 'levelup', 'boot', 'cloud'];
+const jsText = () => JS_ORDER.map(n => require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'js', n + '.js'), 'utf8')).join('\n');
+/* public/ over http (Save file reads the script files with fetch, which a file:// page can't), on a free port */
+function serve() { const http = require('http'), fs = require('fs'), PUB = path.resolve(__dirname, '..', 'public');
+  const srv = http.createServer((q, r) => { const f = path.join(PUB, decodeURIComponent(q.url.split('?')[0]).replace(/^\/$/, '/index.html'));
+    if (!f.startsWith(PUB)) { r.writeHead(403); r.end(); return; }
+    fs.readFile(f, (e, b) => { if (e) { r.writeHead(404); r.end(); return; } r.writeHead(200, { 'Content-Type': /\.js$/.test(f) ? 'text/javascript; charset=utf-8' : /\.json$/.test(f) ? 'application/json' : 'text/html; charset=utf-8' }); r.end(b); }); });
+  return new Promise(res => srv.listen(0, '127.0.0.1', () => res({ url: 'http://127.0.0.1:' + srv.address().port + '/', close: () => srv.close() }))); }
 /* the rules libraries (public/lib/libs.js: a comment, then window.SHEET_LIBS={...};) */
 function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'lib', 'libs.js'), 'utf8'), k = 'window.SHEET_LIBS=';
   return JSON.parse(t.slice(t.indexOf(k) + k.length).trim().replace(/;$/, '')); }
@@ -975,10 +984,12 @@ function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname,
     const fs = require('fs'), os = require('os');
     const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sheet-')), 'saved.html');
     const html = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
-    /* a page as "Save file" writes it: the character in #savedState, the rules libraries in #sheetLibs, no lib/libs.js tag */
+    /* a page as "Save file" writes it: the character in #savedState, the rules libraries in #sheetLibs, no lib/libs.js tag,
+       each script file's text inside (data-sheet) */
     const libsJSON = JSON.stringify(libsOf());
     const asSaved = c => html.replace(/(<script type="application\/json" id="savedState">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(c).replace(/</g, '\\u003c') + b)
-      .replace(/(<script type="application\/json" id="sheetLibs">)[\s\S]*?(<\/script>)/, (m, a, b) => a + libsJSON.replace(/</g, '\\u003c') + b).replace('<script src="lib/libs.js"></script>\n', '');
+      .replace(/(<script type="application\/json" id="sheetLibs">)[\s\S]*?(<\/script>)/, (m, a, b) => a + libsJSON.replace(/</g, '\\u003c') + b).replace('<script src="lib/libs.js"></script>\n', '')
+      .replace(/<script (?:defer )?src="(js\/[a-z0-9-]+\.js)"><\/script>/g, (m, src) => '<script data-sheet="' + src + '">\n' + fs.readFileSync(path.resolve(__dirname, '..', 'public', src), 'utf8') + '</script>');
     const emb = Object.assign(JSON.parse(JSON.stringify(A)), { name: 'File copy', savedAt: 1000 });
     fs.writeFileSync(tmp, asSaved(emb));
     const cx2 = await newCtx(), p2 = await cx2.newPage(); p2.on('pageerror', e => errors.push(e.message));
@@ -1008,8 +1019,11 @@ function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname,
       /* the libraries are in use: base sphere abilities sent without their text get it back from baseLib */
       const refill = p => p.evaluate(() => { const c = SheetEngine.examples().incanter; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') { if (Array.isArray(o.abilities) && typeof o.sphere === 'string') o.abilities.forEach(a => delete a.text); Object.values(o).forEach(w); } })(c);
         const t = []; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') { if (Array.isArray(o.abilities) && typeof o.sphere === 'string') o.abilities.forEach(a => t.push(a && a.text ? 'y' : 'n')); Object.values(o).forEach(w); } })(SheetEngine.sanitize(c)); return t.join(''); });
+      /* Save file from the website (here: public/ over http; Google's servers never reached) */
+      const site = await serve();
       const cx = await newCtx({ acceptDownloads: true }), p = await cx.newPage(); p.on('pageerror', e => errors.push(e.message));
-      await p.goto(FILE); await settle(p); await p.click('button[data-k="incanter"]'); await settle(p);
+      await cx.route(/gstatic\.com|googleapis\.com|google\.com/, r => r.abort());
+      await p.goto(site.url); await settle(p); await p.click('button[data-k="incanter"]'); await settle(p);
       const want = await refill(p);
       check('lib/libs.js: base sphere abilities get their text back from the library', want.length > 2 && !/n/.test(want), true);
       const dl = p.waitForEvent('download'); await p.click('[data-a="saveFile"]'); const d = await dl;
@@ -1018,6 +1032,13 @@ function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname,
       const L = libsOf(), S = slot ? JSON.parse(slot[1]) : {};
       check('Save file: the page carries the libraries, unchanged', ['traitLib', 'classLib', 'wsLib', 'persLib', 'baseLib'].map(k => JSON.stringify(S[k]) === JSON.stringify(L[k])).join(' '), 'true true true true true');
       check('…and no tag that loads lib/libs.js', saved.includes('<script src="lib/libs.js">'), false);
+      /* the scripts (2026-12-02): every file's text inside, in order, unchanged, and nothing loaded from js/ */
+      const inside = [...saved.matchAll(/<script data-sheet="(js\/[a-z0-9-]+\.js)">\n([\s\S]*?)<\/script>/g)];
+      check('Save file: the page carries the eleven script files, in order', inside.map(m => m[1].slice(3, -3)).join(' '), JS_ORDER.join(' '));
+      check('…each one unchanged', inside.filter(m => m[2] !== fs.readFileSync(path.resolve(__dirname, '..', 'public', m[1]), 'utf8')).map(m => m[1]).join(' ') || 'all', 'all');
+      check('…and no tag that loads a file', (saved.match(/<script[^>]*\bsrc=/g) || []).length, 0);
+      check('…and the parts the sheet draws into are empty again (as in index.html)', /<main class="wrap" id="main"><\/main>/.test(saved) && /<div class="tabbarin" id="tabs"><\/div>/.test(saved), true);
+      site.close();
       /* opened from a folder with no lib/, nothing from the network */
       const cx3 = await newCtx(), p3 = await cx3.newPage(), asked = []; p3.on('pageerror', e => errors.push(e.message));
       await cx3.route('**/*', r => { asked.push(r.request().url()); return /^file:/.test(r.request().url()) ? r.continue() : r.abort(); });
@@ -1031,8 +1052,19 @@ function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname,
       const dl2 = p4.waitForEvent('download'); await p4.click('[data-a="saveFile"]'); const again = fs.readFileSync(await (await dl2).path(), 'utf8'); await cx4.close();
       const slot2 = /<script type="application\/json" id="sheetLibs">([\s\S]*?)<\/script>/.exec(again);
       check('a file saved from a saved file still carries them', !!slot2 && JSON.stringify(JSON.parse(slot2[1]).baseLib) === JSON.stringify(L.baseLib), true);
+      const unChar = t => t.replace(/(<script type="application\/json" id="savedState">)[\s\S]*?(<\/script>)/, '$1$2');
+      check('…and is the same page apart from the character', unChar(again) === unChar(saved), true);
+      /* the page opened straight from the project folder (file://) can't read its own scripts: Save file says why (2026-12-02) */
+      const cx6 = await newCtx({ acceptDownloads: true }), p6 = await cx6.newPage(); p6.on('pageerror', e => errors.push(e.message)); let got6 = false; p6.on('download', () => { got6 = true; });
+      await p6.goto(FILE); await settle(p6); await p6.click('button[data-k="incanter"]'); await settle(p6);
+      const log6 = await p6.evaluate(() => JSON.parse(localStorage.getItem('spheres-sheet-v1:' + JSON.parse(localStorage.getItem('spheres-sheet-v1:last')))).log.length);
+      await p6.click('[data-a="saveFile"]'); await untilDialog(p6);
+      check('Save file from a page opened from the project folder explains, and downloads nothing', /works on the website, or in a sheet that was itself saved/.test(await p6.locator('.dlg').innerText()) + ' ' + got6, 'true false');
+      check('…and leaves no “Saved …” line in the log', await p6.evaluate(() => JSON.parse(localStorage.getItem('spheres-sheet-v1:' + JSON.parse(localStorage.getItem('spheres-sheet-v1:last')))).log.length), log6);
+      await cx6.close();
       /* the page without its library: a message, and nothing written */
       fs.copyFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), path.join(dir, 'index.html'));
+      fs.cpSync(path.resolve(__dirname, '..', 'public', 'js'), path.join(dir, 'js'), { recursive: true }); /* the scripts, but no lib/ */
       const cx5 = await newCtx(), p5 = await cx5.newPage(), errs5 = []; p5.on('pageerror', e => errs5.push(e.message));
       await p5.addInitScript(c => { if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i', 1); localStorage.setItem('spheres-sheet-v1:' + c.id, JSON.stringify(c)); localStorage.setItem('spheres-sheet-v1:last', JSON.stringify(c.id)); } }, JSON.parse(JSON.stringify(B)));
       const before = await (async () => { await p5.goto('file://' + path.join(dir, 'index.html')); return p5.evaluate(() => JSON.stringify(Object.assign({}, localStorage))); })();
@@ -1093,8 +1125,7 @@ function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname,
     const paizo = n => LIB.find(x => x.n === n && x.c !== 'Spheres');
     check('class list: Wizard, Sorcerer, Druid high; Magus, Bard mid; Paladin, Ranger low; Fighter none', ['Wizard', 'Sorcerer', 'Druid', 'Magus', 'Bard', 'Paladin', 'Ranger', 'Fighter'].map(n => paizo(n).cast).join(' '), 'high high high mid mid low low none');
     {
-      const html = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
-      const SC = Function('return ' + html.match(/var SPH_CAST=(\{[^}]*\});/)[1])(), slug = n => n.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+      const SC = Function('return ' + jsText().match(/var SPH_CAST=(\{[^}]*\});/)[1])(), slug = n => n.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
       const off = LIB.filter(e => e.c !== 'Spheres' && (SC[slug(e.n)] || 'none') !== (e.cast || 'none'));
       const left = Object.keys(SC).filter(k => !LIB.some(e => e.c !== 'Spheres' && slug(e.n) === k));
       check('the class list and SPH_CAST agree for every Paizo class', off.map(e => e.n).join(', ') + '|' + left.join(', '), '|');

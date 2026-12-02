@@ -18,11 +18,24 @@ const strip = h => { const x = JSON.parse(JSON.stringify(h || {})); delete x.pre
 const a = JSON.stringify(strip(live.hosting)), b = JSON.stringify(strip(emu.hosting));
 check('hosting settings match (headers, ignore list, folder)', a === b, 'firebase.json and firebase.emulators.json differ: copy the "hosting" block across (without "predeploy")');
 check('the same database rules file', JSON.stringify(live.firestore) === JSON.stringify(emu.firestore));
-check('the emulator config never points at the real project', !('projects' in emu) && !/spheres-character-sheet/.test(JSON.stringify(emu)));
+/* (the headers are left out: the script policy names the live site's addresses for the sign-in frame, which is not a project setting) */
+check('the emulator config never points at the real project', !('projects' in emu) && !/spheres-character-sheet/.test(JSON.stringify(Object.assign({}, emu, { hosting: Object.assign({}, emu.hosting, { headers: [] }) }))));
 
 const hdr = (src, key) => ((live.hosting.headers || []).find(h => h.source === src) || { headers: [] }).headers.find(x => x.key === key);
 check('pages say: don’t guess file types (nosniff)', !!hdr('**', 'X-Content-Type-Options'));
 check('pages can’t be framed by other sites', /frame-ancestors 'self'/.test((hdr('/', 'Content-Security-Policy') || {}).value || '') && /frame-ancestors 'self'/.test((hdr('**/*.html', 'Content-Security-Policy') || {}).value || ''));
+
+/* the script policy (2026-12-02): enforced, and exactly what tools/csp.js works out for the page, in both configs */
+{
+  const { policy, MODE } = require('../tools/csp.js');
+  const want = policy(fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8')).text;
+  const pol = (cfg, src) => ((cfg.hosting.headers || []).find(h => h.source === src && h.headers.some(x => x.key === 'Content-Security-Policy')) || { headers: [] }).headers.filter(x => /^Content-Security-Policy/.test(x.key)).map(x => x.key + ': ' + x.value).join(' | ');
+  check('tools/csp.js enforces the policy', MODE === 'enforce', 'MODE is ' + MODE);
+  check('firebase.json has that policy on "/" and "**/*.html"', ['/', '**/*.html'].every(s => pol(live, s) === 'Content-Security-Policy: ' + want), 'run: node tools/csp.js --write firebase.json');
+  check('…and so does firebase.emulators.json', ['/', '**/*.html'].every(s => pol(emu, s) === 'Content-Security-Policy: ' + want), 'run: node tools/csp.js --write firebase.emulators.json');
+  check('the policy allows only the site’s own scripts, Firebase and Google sign-in', /script-src 'self' https:\/\/www\.gstatic\.com https:\/\/apis\.google\.com(;|$)/.test(want) && !/unsafe-(inline|eval)[^;]*;?/.test(want.split('; ').find(d => d.startsWith('script-src')) || ''));
+  check('the scripts are never cached without asking (js/ and lib/ like the page)', ['/js/**', '/lib/**'].every(s => (hdr(s, 'Cache-Control') || {}).value === 'no-cache'));
+}
 
 /* ---------- .github/workflows/deploy.yml (checked as text; no YAML library) ---------- */
 /* Returns the problems on one line: an unquoted `name:` or one-line `run:` value that has ": " in it (or ends in ":"),
