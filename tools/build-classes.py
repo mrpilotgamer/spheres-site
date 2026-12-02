@@ -630,8 +630,9 @@ def archetypes(pages, L, files, report):
 
 
 def build(bundle, outdir):
-    html = open(os.path.join(HERE, '..', 'public', 'index.html'), encoding='utf8').read()
-    L = json.loads(re.search(r'id="classLib">(.*?)</script>', html).group(1))
+    # the class list, from the rules libraries (public/lib/libs.js: a comment, then window.SHEET_LIBS={...};)
+    libs = open(os.path.join(HERE, '..', 'public', 'lib', 'libs.js'), encoding='utf8').read()
+    L = json.loads(libs[libs.index('window.SHEET_LIBS=') + len('window.SHEET_LIBS='):].rstrip().rstrip(';'))['classLib']
     pages = load_pages(bundle)
     # pages the bundle doesn't have yet, saved from the live wiki in the bundle's own format (tools/wiki-extra/<slug>.md)
     extra = os.path.join(HERE, 'wiki-extra')

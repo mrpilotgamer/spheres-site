@@ -126,5 +126,21 @@ check('the sheet’s CW_PZ list is the Paizo classes with a conversion file', pz
 const csize = fs.readdirSync(CDIR).reduce((a, f) => a + fs.statSync(path.join(CDIR, f)).size, 0);
 check('all class files together under 6 MB', csize < 6 * 1048576, (csize / 1048576).toFixed(1) + ' MB');
 
+/* the rules libraries (public/lib/libs.js, 2026-12-01): loaded by the page before its main script; a saved sheet carries a copy */
+{
+  const PUB = path.resolve(__dirname, '..', 'public'), page = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8');
+  const t = fs.readFileSync(path.join(PUB, 'lib', 'libs.js'), 'utf8'), k = 'window.SHEET_LIBS=';
+  let L = null; try { L = JSON.parse(t.slice(t.indexOf(k) + k.length).trim().replace(/;$/, '')); } catch (e) { L = null; }
+  check('lib/libs.js is window.SHEET_LIBS={...}; with plain JSON inside', !!L && t.indexOf(k) > 0 && /\};\s*$/.test(t));
+  const kinds = L ? ['traitLib', 'classLib', 'wsLib', 'persLib', 'baseLib'].map(n => n + ':' + (Array.isArray(L[n]) ? 'list' : L[n] && typeof L[n] === 'object' ? 'map' : 'missing')).join(' ') : '';
+  check('…with its five libraries', kinds, 'traitLib:map classLib:list wsLib:map persLib:list baseLib:map');
+  check('…and enough in them (130+ classes, 60+ base spheres)', !!L && L.classLib.length >= 130 && Object.keys(L.baseLib).length >= 60, L ? L.classLib.length + ' classes, ' + Object.keys(L.baseLib).length + ' base spheres' : '');
+  /* the order matters: the slot (empty here: only saved files fill it), then the file, then the main script */
+  const iSlot = page.indexOf('<script type="application/json" id="sheetLibs">null</script>'), iTag = page.indexOf('<script src="lib/libs.js"></script>'), iMain = page.indexOf('<script>\n(function(){');
+  check('index.html: an empty #sheetLibs slot, then the lib/libs.js tag, then the main script', iSlot > 0 && iSlot < iTag && iTag < iMain, [iSlot, iTag, iMain].join(', '));
+  check('index.html has no library left inline (they are in lib/libs.js)', !/id="(traitLib|classLib|wsLib|persLib|baseLib)"/.test(page));
+  check('index.html has no character inside (#savedState is null)', /<script type="application\/json" id="savedState">null<\/script>/.test(page));
+}
+
 console.log(`\n${pass} passed, ${fail} failed (${slugs.length} spheres, ${total} talents, ${D.d.length} drawbacks and boons; ${cslugs.length} classes, ${nfeat} class features, ${narch} archetypes)`);
 process.exit(fail ? 1 : 0);
