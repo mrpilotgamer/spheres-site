@@ -23,6 +23,10 @@ function check(what, got, want) {
   console.log((ok ? '  ok   ' : '  FAIL ') + what + (ok ? '' : `: got "${got}", expected "${want}"`));
 }
 
+/* the rules libraries (public/lib/libs.js: a comment, then window.SHEET_LIBS={...};) */
+function libsOf() { const t = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'lib', 'libs.js'), 'utf8'), k = 'window.SHEET_LIBS=';
+  return JSON.parse(t.slice(t.indexOf(k) + k.length).trim().replace(/;$/, '')); }
+
 (async () => {
   const browser = await chromium.launch();
   const TIMEOUT = 15000; /* every automatic wait (clicks, reads, selectors) fails after this, instead of Playwright's silent 30 s default */
@@ -971,8 +975,12 @@ function check(what, got, want) {
     const fs = require('fs'), os = require('os');
     const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sheet-')), 'saved.html');
     const html = fs.readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
+    /* a page as "Save file" writes it: the character in #savedState, the rules libraries in #sheetLibs, no lib/libs.js tag */
+    const libsJSON = JSON.stringify(libsOf());
+    const asSaved = c => html.replace(/(<script type="application\/json" id="savedState">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(c).replace(/</g, '\\u003c') + b)
+      .replace(/(<script type="application\/json" id="sheetLibs">)[\s\S]*?(<\/script>)/, (m, a, b) => a + libsJSON.replace(/</g, '\\u003c') + b).replace('<script src="lib/libs.js"></script>\n', '');
     const emb = Object.assign(JSON.parse(JSON.stringify(A)), { name: 'File copy', savedAt: 1000 });
-    fs.writeFileSync(tmp, html.replace(/(<script type="application\/json" id="savedState">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(emb).replace(/</g, '\\u003c') + b));
+    fs.writeFileSync(tmp, asSaved(emb));
     const cx2 = await newCtx(), p2 = await cx2.newPage(); p2.on('pageerror', e => errors.push(e.message));
     await p2.addInitScript(c => { if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i', 1); localStorage.setItem('spheres-sheet-v1:' + c.id, JSON.stringify(Object.assign(c, { name: 'Browser copy', savedAt: Date.now() }))); } }, JSON.parse(JSON.stringify(A)));
     await p2.goto('file://' + tmp); await untilDialog(p2);
@@ -982,17 +990,58 @@ function check(what, got, want) {
     check('closing “Two saves found” keeps the newer copy', asked + ' ' + (await p2.innerText('#cname')).trim() + ' ' + await p2.evaluate(id => JSON.parse(localStorage.getItem('spheres-sheet-v1:' + id)).name, A.id), '1 Browser copy Browser copy');
     /* the same character again, differing only in when it was saved: no question */
     const same = await p2.evaluate(id => JSON.parse(localStorage.getItem('spheres-sheet-v1:' + id)), A.id); same.savedAt = 1000;
-    fs.writeFileSync(tmp, html.replace(/(<script type="application\/json" id="savedState">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(same).replace(/</g, '\\u003c') + b));
+    fs.writeFileSync(tmp, asSaved(same));
     const p2c = await cx2.newPage(); await p2c.goto('file://' + tmp); await untilText('the character', '#cname', /Browser copy/, p2c); await p2c.waitForTimeout(300); /* kept: the check is that no question appears, and it would appear a moment after the page loads */
     check('a saved file that matches this browser’s copy opens without asking', [await p2c.locator('.dlg-back').count(), (await p2c.innerText('#cname')).trim()].join(' '), '0 Browser copy');
     await p2c.close();
 
     /* a damaged character inside a saved file opens instead of leaving a blank page */
     emb.levels = [{ picks: 'y' }]; emb.id = { a: 1 };
-    fs.writeFileSync(tmp, html.replace(/(<script type="application\/json" id="savedState">)[\s\S]*?(<\/script>)/, (m, a, b) => a + JSON.stringify(emb).replace(/</g, '\\u003c') + b));
+    fs.writeFileSync(tmp, asSaved(emb));
     const p3 = await cx2.newPage(); p3.on('pageerror', e => errors.push(e.message)); await p3.goto('file://' + tmp); await untilText('the character', '#cname', /File copy/, p3);
     check('a damaged character in a saved file still opens', (await p3.innerText('#cname')).trim(), 'File copy');
     await cx2.close(); fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
+
+    /* the rules libraries in their own file (lib/libs.js, 2026-12-01): "Save file" copies them into the saved page, which then
+       works from a folder with no lib/ and no internet; a page that can't load them doesn't start (and so saves nothing) */
+    {
+      /* the libraries are in use: base sphere abilities sent without their text get it back from baseLib */
+      const refill = p => p.evaluate(() => { const c = SheetEngine.examples().incanter; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') { if (Array.isArray(o.abilities) && typeof o.sphere === 'string') o.abilities.forEach(a => delete a.text); Object.values(o).forEach(w); } })(c);
+        const t = []; (function w(o) { if (Array.isArray(o)) o.forEach(w); else if (o && typeof o === 'object') { if (Array.isArray(o.abilities) && typeof o.sphere === 'string') o.abilities.forEach(a => t.push(a && a.text ? 'y' : 'n')); Object.values(o).forEach(w); } })(SheetEngine.sanitize(c)); return t.join(''); });
+      const cx = await newCtx({ acceptDownloads: true }), p = await cx.newPage(); p.on('pageerror', e => errors.push(e.message));
+      await p.goto(FILE); await settle(p); await p.click('button[data-k="incanter"]'); await settle(p);
+      const want = await refill(p);
+      check('lib/libs.js: base sphere abilities get their text back from the library', want.length > 2 && !/n/.test(want), true);
+      const dl = p.waitForEvent('download'); await p.click('[data-a="saveFile"]'); const d = await dl;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sheet-')), f = path.join(dir, 'saved.html'); fs.copyFileSync(await d.path(), f); await cx.close();
+      const saved = fs.readFileSync(f, 'utf8'), slot = /<script type="application\/json" id="sheetLibs">([\s\S]*?)<\/script>/.exec(saved);
+      const L = libsOf(), S = slot ? JSON.parse(slot[1]) : {};
+      check('Save file: the page carries the libraries, unchanged', ['traitLib', 'classLib', 'wsLib', 'persLib', 'baseLib'].map(k => JSON.stringify(S[k]) === JSON.stringify(L[k])).join(' '), 'true true true true true');
+      check('…and no tag that loads lib/libs.js', saved.includes('<script src="lib/libs.js">'), false);
+      /* opened from a folder with no lib/, nothing from the network */
+      const cx3 = await newCtx(), p3 = await cx3.newPage(), asked = []; p3.on('pageerror', e => errors.push(e.message));
+      await cx3.route('**/*', r => { asked.push(r.request().url()); return /^file:/.test(r.request().url()) ? r.continue() : r.abort(); });
+      await p3.goto('file://' + f); await untilText('the character', '#cname', /Ilyra Voss/, p3);
+      check('the saved file opens offline, with no lib folder', (await p3.innerText('#cname')).trim(), 'Ilyra Voss');
+      check('…and its libraries work', await refill(p3), want);
+      check('…without asking for lib/libs.js', asked.some(u => /lib\/libs\.js/.test(u)), false);
+      /* saving again from the saved page keeps them */
+      await cx3.close(); const cx4 = await newCtx({ acceptDownloads: true }), p4 = await cx4.newPage(); p4.on('pageerror', e => errors.push(e.message));
+      await p4.goto('file://' + f); await untilText('the character', '#cname', /Ilyra Voss/, p4);
+      const dl2 = p4.waitForEvent('download'); await p4.click('[data-a="saveFile"]'); const again = fs.readFileSync(await (await dl2).path(), 'utf8'); await cx4.close();
+      const slot2 = /<script type="application\/json" id="sheetLibs">([\s\S]*?)<\/script>/.exec(again);
+      check('a file saved from a saved file still carries them', !!slot2 && JSON.stringify(JSON.parse(slot2[1]).baseLib) === JSON.stringify(L.baseLib), true);
+      /* the page without its library: a message, and nothing written */
+      fs.copyFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), path.join(dir, 'index.html'));
+      const cx5 = await newCtx(), p5 = await cx5.newPage(), errs5 = []; p5.on('pageerror', e => errs5.push(e.message));
+      await p5.addInitScript(c => { if (!sessionStorage.getItem('i')) { sessionStorage.setItem('i', 1); localStorage.setItem('spheres-sheet-v1:' + c.id, JSON.stringify(c)); localStorage.setItem('spheres-sheet-v1:last', JSON.stringify(c.id)); } }, JSON.parse(JSON.stringify(B)));
+      const before = await (async () => { await p5.goto('file://' + path.join(dir, 'index.html')); return p5.evaluate(() => JSON.stringify(Object.assign({}, localStorage))); })();
+      await settle(p5); await p5.waitForTimeout(300); /* kept: the check is that nothing is written, which a started sheet would do at once */
+      check('without lib/libs.js the sheet says so and doesn’t start', /couldn’t load its rules library/.test(await p5.innerText('#main')) + ' ' + await p5.evaluate(() => typeof window.SheetEngine), 'true undefined');
+      check('…and leaves the saved character alone', await p5.evaluate(() => JSON.stringify(Object.assign({}, localStorage))), before);
+      check('…with no script errors', errs5.join(' | '), '');
+      await cx5.close(); fs.rmSync(dir, { recursive: true, force: true });
+    }
 
     /* changed on this device and, separately, in the account: ask instead of overwriting this device's copy */
     const conflict = async (syncedAt) => { const cx = await newCtx(), p = await cx.newPage(); p.on('pageerror', e => errors.push(e.message));
@@ -1023,8 +1072,7 @@ function check(what, got, want) {
   console.log('Class talents (checked against the wiki class tables)');
   {
     /* the class list itself */
-    const html = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
-    const LIB = JSON.parse(html.match(/<script type="application\/json" id="classLib">(.*?)<\/script>/)[1]);
+    const LIB = libsOf().classLib;
     const lib = n => LIB.find(x => x.n === n && x.c === 'Spheres');
     const pick = (e, ...k) => k.map(x => String(e[x] == null ? '' : e[x])).join('/');
     check('class list: Braggart is martial only', pick(lib('Braggart'), 'cast', 'mart'), 'none/expert');
@@ -1045,6 +1093,7 @@ function check(what, got, want) {
     const paizo = n => LIB.find(x => x.n === n && x.c !== 'Spheres');
     check('class list: Wizard, Sorcerer, Druid high; Magus, Bard mid; Paladin, Ranger low; Fighter none', ['Wizard', 'Sorcerer', 'Druid', 'Magus', 'Bard', 'Paladin', 'Ranger', 'Fighter'].map(n => paizo(n).cast).join(' '), 'high high high mid mid low low none');
     {
+      const html = require('fs').readFileSync(path.resolve(__dirname, '..', 'public', 'index.html'), 'utf8');
       const SC = Function('return ' + html.match(/var SPH_CAST=(\{[^}]*\});/)[1])(), slug = n => n.toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
       const off = LIB.filter(e => e.c !== 'Spheres' && (SC[slug(e.n)] || 'none') !== (e.cast || 'none'));
       const left = Object.keys(SC).filter(k => !LIB.some(e => e.c !== 'Spheres' && slug(e.n) === k));

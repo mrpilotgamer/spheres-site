@@ -24,7 +24,7 @@ const wait = ms => new Promise(r => setTimeout(r, ms));
     const f = path.join(PUB, decodeURIComponent(q.url.split('?')[0]).replace(/^\/$/, '/index.html'));
     if (!f.startsWith(PUB)) { r.writeHead(403); r.end(); return; }
     fs.readFile(f, (e, b) => { if (e) { r.writeHead(404); r.end(); return; }
-      r.writeHead(200, { 'Content-Type': /\.json$/.test(f) ? 'application/json' : 'text/html; charset=utf-8', 'Content-Security-Policy': P.text }); r.end(b); });
+      r.writeHead(200, { 'Content-Type': /\.json$/.test(f) ? 'application/json' : /\.js$/.test(f) ? 'text/javascript; charset=utf-8' : 'text/html; charset=utf-8', 'Content-Security-Policy': P.text }); r.end(b); });
   }).listen(PORT);
   const browser = await chromium.launch(), ctx = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   /* Firebase's files from the local package; Google's servers and fonts never reached */

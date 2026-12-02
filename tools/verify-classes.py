@@ -63,8 +63,9 @@ KNOWN2 = {
 }
 if len(sys.argv) < 2: sys.exit(__doc__)
 D = sys.argv[1]
-_html = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'index.html'), encoding='utf8').read()
-L = json.loads(re.search(r'id="classLib">(.*?)</script>', _html).group(1))
+# the class list, from the rules libraries (public/lib/libs.js: a comment, then window.SHEET_LIBS={...};)
+_libs = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'public', 'lib', 'libs.js'), encoding='utf8').read()
+L = json.loads(_libs[_libs.index('window.SHEET_LIBS=') + len('window.SHEET_LIBS='):].rstrip().rstrip(';'))['classLib']
 pages={}
 for f in sorted(glob.glob(D+'/*.md')):
     t=open(f,encoding='utf8').read()

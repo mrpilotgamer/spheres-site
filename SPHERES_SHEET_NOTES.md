@@ -19,10 +19,11 @@ Game: **Pathfinder 1e with Spheres of Power, Might and Guile** (Drop Dead Studio
 | The sheet | `~/spheres-site/public/index.html`, the same file as `Spheres_Character_Sheet.html` |
 | Database rules | `~/spheres-site/firestore.rules` |
 | Firebase settings | `~/spheres-site/firebase.json`, `~/spheres-site/.firebaserc` |
+| Rules libraries (2026-12-01) | `~/spheres-site/public/lib/libs.js`: base sphere abilities, classes, Alteration traits, Workshop items, persona tropes (deployed with the site; a saved sheet carries a copy) |
 | Talent and drawback descriptions | `~/spheres-site/public/talents/` (built from the wiki bundle; deployed with the site) |
 | Build script | `~/spheres-site/tools/build-talents.py` (not deployed) |
 | Tests | `~/spheres-site/tests/` (not deployed) |
-| Licence (2026-11-08) | `LICENSE.md`: the sheet's own code and notes under CC BY 4.0 (credit "Spheres Character Sheet by mrpilotgamer"); the wiki rules text (`public/talents/`, the `#…Lib` data blocks) under the OGL 1.0a, text and section 15 notices in `OGL.md` (copied from the wiki's Legal & OGL page, with this site's notice added). Keep both files if the repository goes public |
+| Licence (2026-11-08) | `LICENSE.md`: the sheet's own code and notes under CC BY 4.0 (credit "Spheres Character Sheet by mrpilotgamer"); the wiki rules text (`public/talents/`, `public/lib/libs.js`, formerly the `#…Lib` data blocks) under the OGL 1.0a, text and section 15 notices in `OGL.md` (copied from the wiki's Legal & OGL page, with this site's notice added). Keep both files if the repository goes public |
 | GitHub (set up 2026-11-08) | a private repository holding the whole `spheres-site` folder; `.github/workflows/deploy.yml` tests and deploys every push to `main` |
 
 Cloud Shell keeps the folder between visits, but Google deletes it after about 4 months of not
@@ -178,8 +179,10 @@ fields, layout changes and rules maths don't need this.
 
 ## How the sheet is built
 
-**One self-contained HTML file.** It has no build step and no external code, except Google Fonts
-and (on the website only) the Firebase SDK from gstatic.
+**One HTML file plus its rules libraries (2026-12-01).** `public/index.html` holds the styles and all the code; the rules
+libraries are in `public/lib/libs.js`, loaded by a plain `<script src>` just before the main script (see "Rules libraries" in the
+Changelog). There is no build step and no external code, except Google Fonts and (on the website only) the Firebase SDK from
+gstatic. A sheet saved with **Save file** is still one self-contained file: it carries the libraries inside.
 
 **A read-only handle for tests (2026-11-12).** The rules engine lives inside the page's private script, so tests used to have to
 click through the page. `window.SheetEngine` (a frozen object just before the BOOT section) offers calculations only:
@@ -199,7 +202,7 @@ isn't there); every automatic wait times out after 15 s (`TIMEOUT`). Three fixed
 NOT happen: 300 ms after opening Talents ("nothing is fetched until a row opens"), 4.8 s for the share-link edit ("isn't saved into your
 characters": the page's own 1.2 s cloud and 4 s history timers must have run), and 300 ms for "a saved file that matches this browser's copy
 opens without asking". `SHEET_FILE=/path/to/page.html node tests/check.js` runs the checks against another copy of the page (a copy with
-`amod` off by one made 93 checks fail; put a `talents` link beside the copy). Run time went from about 7 minutes (15 on a slow day) to about
+`amod` off by one made 93 checks fail; put `talents` and `lib` links beside the copy). Run time went from about 7 minutes (15 on a slow day) to about
 95 seconds; 6 runs in a row, 2 pairs at the same time and 3 copies squeezed onto one CPU core all passed.
 
 Script blocks inside, in order:
@@ -208,7 +211,13 @@ Script blocks inside, in order:
 2. **Firebase module** (`type="module"`). It only runs on http(s), and it defines `window.SheetCloud`
    (`signIn`, `signOut`, `onUser`, `list`, `get`, `put`, `del`). The config is here; it isn't a secret.
    The SDK is version 10.12.2 from `https://www.gstatic.com/firebasejs/10.12.2/`.
-3. **Rules data blocks** (`type="application/json"`, read once at start-up):
+3. **Rules libraries** (2026-12-01: moved out of the page into `public/lib/libs.js`, `window.SHEET_LIBS = {traitLib, classLib,
+   wsLib, persLib, baseLib}`, one library per line, plain JSON after each name). The page has an empty `#sheetLibs` slot
+   (`type="application/json"`, `null`) and then `<script src="lib/libs.js">`. The main script starts with `LIBS`: the slot's
+   content if it holds the libraries (a saved file), else `window.SHEET_LIBS`; `LIBS_JSON` keeps them as loaded, for Save file.
+   Without `baseLib` and `classLib` the main script stops at once with a message in `#main` and saves nothing (loading a
+   character fills base sphere ability text from `baseLib`, `abilRefill`; with no library the next save would keep it blank).
+   Each library is read once with `libData(name, default)`:
    - `#traitLib` (about 65 KB): 160 Alteration traits (see the `#traitLib` entry in the Changelog).
    - `#classLib` (about 76 KB): 344 classes (see "Class list").
    - `#wsLib` (about 26 KB): Workshop formulae, toxins, mutagens and herbs.
@@ -336,6 +345,12 @@ Script blocks inside, in order:
 - **Database rules:** a signed-in player can only read and write their own
   `users/{uid}/characters/*`, and the character must be either `z` under 1,000,000 bytes or
   `json` under 900,000 characters. Parties and share links have their own rules (see "Share links and parties").
+
+**File size after the libraries moved out (2026-12-01):** `index.html` 982 KB raw, about 311 KB gzipped (it was 1.47 MB /
+435 KB); `lib/libs.js` 488 KB raw, about 126 KB gzipped. The total a first visit downloads is the same; what changes is that a
+deploy that doesn't touch the libraries only re-sends the page. `lib/**` has `Cache-Control: no-cache` like the page, so the
+browser always checks it with a quick "not modified" and never pairs a new page with an old library. **Save file** downloads
+are still about 1.5 MB (the page plus the libraries plus the character).
 
 **File size (measured 2026-11-06, before the wiki descriptions; they added 15 KB, about 5 KB gzipped):** `index.html` is 1.20 MB, about 350 KB gzipped. Firebase Hosting
 compresses it automatically, so players download about 350 KB (less with Brotli). With `Cache-Control: no-cache`,
@@ -879,6 +894,27 @@ const firebaseConfig = {
 
 Moved here from "Open items and ideas" on 2026-11-19, word for word. Entry dates are when the work was done; the order is
 roughly newest first, as it was kept. Anything still open from these entries is listed under "Open items and ideas".
+
+- **Rules libraries in their own file (2026-12-01, owner's request; stage 1 of splitting the page).** The five data blocks
+  (`#traitLib #classLib #wsLib #persLib #baseLib`, about 490 KB) moved, byte for byte, from `index.html` into
+  `public/lib/libs.js` (`window.SHEET_LIBS={...};`, one library per line, the OGL sources in its header comment). Nothing on
+  screen changes.
+  - Page: an empty `#sheetLibs` slot and `<script src="lib/libs.js">` where the blocks were; the main script starts with
+    `LIBS`/`LIBS_JSON`/`libData` (see "How the sheet is built", item 3) and stops with a message, saving nothing, if the library
+    didn't load. `CLASSLIB`, the Alteration trait list, `WSLIB`, `PERSLIB` and `BASELIB` now come from `libData`.
+  - **Save file stays fully offline:** `PAGE_SRC` already leaves out every body script with `src=`, so the libs.js tag drops out;
+    `saveFileFlow` fills `#sheetLibs` with `LIBS_JSON` (`<` escaped as for `#savedState`). A saved file opened again prefers its
+    own copy and saves it again the same way.
+  - Hosting: `/lib/**` gets `Cache-Control: no-cache` (both Firebase configs) so a new page never runs with an old library.
+  - Tools: `build-classes.py` and `verify-classes.py` read the class list from `public/lib/libs.js`. To change a library, edit
+    its line in that file (it stays plain JSON after `"name":`).
+  - Tests: `talents-check.js` +6 (the file's shape, its five libraries, the slot/tag/main-script order, nothing left inline);
+    `check.js` +10 (Save file carries the libraries unchanged and has no libs.js tag; the saved file opens from an empty folder
+    with the network blocked and its libraries work; saving again from it keeps them; a page without `lib/` shows the message,
+    leaves the stored character alone and has no script errors), and its hand-made saved pages now carry the libraries as a
+    real one does. The test servers in `csp-check.js`, `party-check.js` and `save-check.js` send `.js` as JavaScript.
+    Runs: check.js 658, engine-check 357, talents-check 72, config-check 14, csp-check 6, rules-check 132, party-check 47,
+    save-check 24, all passed.
 
 - **Smaller database copies (2026-11-22, owner's request: keep Firebase use well inside the free plan).** Nothing on screen changes.
   Code: `abilWalk abilTrim abilRefill cloudPack cloudRec` (main script), `packRec imgBytes imgType artInto withImg idxPut idxDel`
