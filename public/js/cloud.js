@@ -155,8 +155,11 @@ if (/^https?:$/.test(location.protocol) && !window.SheetCloud && window.LIBS_OK 
       emu: EMU,
       testSignIn: EMU ? (email => U.signInWithEmailAndPassword(auth, email, "test-pass-1").catch(() => U.createUserWithEmailAndPassword(auth, email, "test-pass-1").then(c => U.updateProfile(c.user, { displayName: email.split("@")[0] })))) : undefined
     };
-    /* a long random id for links and invite codes (about 119 bits) */
-    function rnd() { const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", r = crypto.getRandomValues(new Uint8Array(22)); let s = ""; r.forEach(b => s += a[b % a.length]); return s; }
+    /* a long random id for links and invite codes (22 characters, about 128 bits). Random bytes past the last whole multiple of
+       the alphabet's length are thrown away and drawn again, so every character is equally likely. */
+    function rnd() { const a = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789", top = 256 - 256 % a.length; let s = "";
+      while (s.length < 22) crypto.getRandomValues(new Uint8Array(22)).forEach(b => { if (b < top && s.length < 22) s += a[b % a.length]; });
+      return s; }
     window.SheetCloud.rnd = rnd;
     /* a character copy, gzip-compressed when the browser can (same size limits as account saves) */
     async function pack(rec) { return (await packRec(rec, false)).o; }

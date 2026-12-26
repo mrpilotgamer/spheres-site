@@ -126,7 +126,7 @@ function mdLite(t){
    Nothing loads until a row with a description opens; each file is fetched once per visit. A downloaded copy (file://)
    fetches them from the website (firebase.json sends a CORS header for talents/); offline it shows a wiki link.
    A pick can be linked by hand to another entry: p.ref = {s: file, n: normalized name, k: sphere (drawbacks only)}. */
-var WK_SITE='https://spheres-character-sheet.web.app/talents/', WK_WIKI='http://spheresofpower.wikidot.com/';
+var WK_SITE='https://spheres-character-sheet.web.app/talents/', WK_WIKI='https://spheresofpower.wikidot.com/';
 var WK={f:{},cb:{}};
 function wkBase(){ return /^https?:$/.test(location.protocol)?'talents/':WK_SITE; }
 /* the same as norm() and slug() in tools/build-talents.py */
