@@ -11,11 +11,21 @@
 
    It takes about a minute; at most 40 "why" buttons are clicked per tab (the same ones render the same way).
    It lives outside public/, so `firebase deploy` never uploads it. */
+const fs = require('fs');
 const path = require('path');
 const { chromium } = require('playwright');
 
 const FILE = 'file://' + path.resolve(__dirname, '..', 'public', 'index.html');
 const WHY_MAX = 40;
+/* the sheet runs from file:// here, so it asks the website for the wiki text; these routes answer from public/talents and
+   public/classes instead, with the CORS header firebase.json sends, so the check tests this copy and never the live site */
+const SITE = 'https://spheres-character-sheet.web.app/', served = { talents: 0, classes: 0 }, missed = [];
+const localFiles = target => target.route(SITE + '**', route => {
+  const f = decodeURIComponent(route.request().url().slice(SITE.length)), m = /^(talents|classes)\/[a-z0-9_-]+\.json$/.exec(f), file = path.resolve(__dirname, '..', 'public', f);
+  if (!m || !fs.existsSync(file)) { missed.push(f); return route.abort(); }
+  served[m[1]]++;
+  return route.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(file) });
+});
 let pass = 0, fail = 0;
 function check(what, got, want) {
   const ok = String(got).trim() === String(want);
@@ -62,7 +72,7 @@ const clean = () => { window.__xss = 0; document.querySelectorAll('.__inj,img[sr
   /* the two example characters, as the sheet itself saves them */
   const examples = [];
   {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); await localFiles(page);
     await page.goto(FILE); await page.waitForSelector('[data-a="example"]');
     for (let i = 0; i < 2; i++) {
       await page.locator('[data-a="example"]').nth(i).click();
@@ -76,7 +86,7 @@ const clean = () => { window.__xss = 0; document.querySelectorAll('.__inj,img[sr
 
   /* the detector must be able to see a hit (otherwise "nothing found" proves nothing) */
   {
-    const page = await browser.newPage();
+    const page = await browser.newPage(); await localFiles(page);
     await page.goto(FILE); await page.waitForSelector('[data-a="example"]');
     check('the detector sees nothing on a clean page', (await page.evaluate(probeFn)).length, 0);
     await page.evaluate(() => document.body.insertAdjacentHTML('beforeend', '<img src="x" onerror="window.__xss=1">'));
@@ -95,6 +105,7 @@ const clean = () => { window.__xss = 0; document.querySelectorAll('.__inj,img[sr
     if (Array.isArray(c.companions) && c.companions.length) { c.companions.forEach(x => { if (x && typeof x === 'object') x.grp = PAYLOAD; });
       if (c.companions.length === 1 && c.companions[0] && typeof c.companions[0] === 'object') c.companions.push(Object.assign({}, c.companions[0], { id: 'fzk' + ei, grp: 'x"><b class=__inj>' })); }
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    await localFiles(ctx);
     const page = await ctx.newPage(), errors = [], hits = [];
     page.on('pageerror', e => errors.push(e.message.slice(0, 200)));
     const settle = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -156,6 +167,9 @@ const clean = () => { window.__xss = 0; document.querySelectorAll('.__inj,img[sr
     await ctx.close();
   }
 
+  /* poisoned names can ask for files that don't exist, so a miss isn't a failure; it is only listed */
+  if (missed.length) console.log('       (asked for but not in public/: ' + [...new Set(missed)].slice(0, 10).join(', ') + ')');
+  check('wiki text came from public/talents and public/classes', served.talents > 0 && served.classes > 0, true);
   await browser.close();
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail ? 1 : 0);

@@ -47,6 +47,11 @@ async function until(fn, ms = 15000) { const t = Date.now(); for (;;) { try { co
   const invite = await copyLink('player', /[?&]join=/);
   if (process.env.DEBUG) console.log('clipboard:', JSON.stringify(await clip(gm)), 'invite:', JSON.stringify(invite));
   check('a player invite link is copied', /\?join=[A-Za-z0-9_]+&code=[A-Za-z0-9]{20,}&n=Tuesday%20group&emu$/.test(invite || ''), 'true');
+  /* codes: bytes past the last whole multiple of the 57 letters and digits (228 and up) are drawn again, not wrapped round
+     to the first ones, which would come up more often. The page's random source is swapped for a fixed one meanwhile. */
+  const code = await gm.evaluate(() => { let n = 0; crypto.getRandomValues = a => { n++; return n === 1 ? a.fill(228) : a.map((x, i) => i % 2 ? 255 : 227); };
+    try { return [window.SheetCloud.rnd(), n]; } finally { delete crypto.getRandomValues; } });
+  check('invite codes throw away the bytes that would favour some letters', code.join(' '), '9'.repeat(22) + ' 3');
   const gmInvite = await copyLink('gm', /gmjoin=/);
 
   /* ---------- a player joins with Tova ---------- */

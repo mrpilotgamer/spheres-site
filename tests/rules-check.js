@@ -9,7 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
-const { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, arrayUnion, arrayRemove, Bytes, getCountFromServer, setLogLevel } = require('firebase/firestore');
+const { doc, getDoc, setDoc, updateDoc, deleteDoc, collection, getDocs, query, where, arrayUnion, arrayRemove, Bytes, getCountFromServer, serverTimestamp, setLogLevel } = require('firebase/firestore');
 setLogLevel('silent'); /* refused writes are expected here; don't print each one */
 
 let pass = 0, fail = 0;
@@ -34,6 +34,22 @@ const CODE = 'PlayerCode-0123456789', GMCODE = 'GmCode-0123456789abcd', z = Byte
   await check('another player can’t read it', assertFails(getDoc(doc(other, 'users/pl1/characters/c1'))));
   await check('another player can’t write it', assertFails(setDoc(doc(other, 'users/pl1/characters/c1'), { z })));
   await check('signed out can’t read it', assertFails(getDoc(doc(anon, 'users/pl1/characters/c1'))));
+
+  /* every form of a character the sheet has written: a tab left open on an older version must still save under these rules */
+  console.log('A character holds only the fields the sheet writes (2026-12-26)');
+  {
+    const C = d => setDoc(doc(pl, 'users/pl1/characters/f1'), d), B = n => Bytes.fromUint8Array(new Uint8Array(n));
+    const common = { app: 'spheres-sheet', v: 1, name: 'Tova', summary: 'Striker 12 · Human', savedAt: 1, meta: { folder: 'A' }, level: 12, parties: [{ pid: 'gm1_P1', name: 'Tuesday' }], updatedAt: serverTimestamp() };
+    await check('today’s save: compressed, portrait bytes, thumbnail', assertSucceeds(C({ ...common, pic: 'data:image/webp;base64,AAAA', z, enc: 'gzip', img: B(1000) })));
+    await check('…without a portrait', assertSucceeds(C({ ...common, pic: '', z, enc: 'gzip' })));
+    await check('…as plain text with portrait bytes (a browser that can’t compress)', assertSucceeds(C({ ...common, pic: '', json: '{}', img: B(1000) })));
+    await check('…in the fallback format (plain text, picture inside)', assertSucceeds(C({ ...common, pic: '', json: '{}' })));
+    await check('an older version’s save: compressed, no thumbnail field', assertSucceeds(C({ ...common, z, enc: 'gzip' })));
+    await check('the oldest version’s save: plain text, no thumbnail field', assertSucceeds(C({ ...common, json: '{}' })));
+    await check('a character with an extra field is refused', assertFails(C({ ...common, z, enc: 'gzip', junk: 1 })));
+    await check('…also when it is added to a saved one', assertFails(updateDoc(doc(pl, 'users/pl1/characters/f1'), { junk: 1 })));
+    await check('…and in the plain-text form', assertFails(C({ ...common, json: '{}', junk: 'x'.repeat(1000) })));
+  }
 
   console.log('Portraits beside the sheet, and the Characters list index (2026-11-22)');
   const img = Bytes.fromUint8Array(new Uint8Array(1000)), bigImg = Bytes.fromUint8Array(new Uint8Array(170000));

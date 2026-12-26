@@ -5,8 +5,12 @@ service cloud.firestore {
     match /users/{uid}/characters/{charId} {
       allow read, delete: if request.auth != null && request.auth.uid == uid;
       // A character is saved either compressed (z: gzip bytes, about 1 MB) or as plain text (json, older versions),
-      // with its portrait beside it as picture bytes (img, since 2026-11-22).
+      // with its portrait beside it as picture bytes (img, since 2026-11-22). Only the fields the sheet writes (cloudRec in
+      // core.js, put in cloud.js): a new field must be added here too, or every save is refused. The rules go live before
+      // the page, and tabs stay open on older versions, so never drop a field that an older version writes.
       allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['app', 'v', 'z', 'enc', 'json', 'img', 'name', 'summary', 'pic', 'savedAt',
+            'meta', 'level', 'parties', 'updatedAt'])
         && ((request.resource.data.z is bytes && request.resource.data.z.size() < 1000000)
             || (request.resource.data.json is string && request.resource.data.json.size() < 900000))
         && imgOk(request.resource.data);

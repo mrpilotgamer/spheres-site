@@ -176,6 +176,10 @@ a character, also convert old saves in `sanitizeChar()`. Old saves are converted
 they load (for example the old talent settings `'0'`, `'1.5'`, `'2'` via `TALP_OLD`). Adding
 fields, layout changes and rules maths don't need this.
 
+**A second one (2026-12-26):** the database refuses a saved character with a field it doesn't know. A new field *inside* the
+character (the JSON) is fine, but a new field *beside* it (`cloudRec` in core.js, `put` in cloud.js) must also go in the list in
+`firestore.rules`, or no save reaches the account. Never take a field out of that list: tabs left open still write it.
+
 ---
 
 ## How the sheet is built
@@ -739,7 +743,7 @@ this file (newest first); an item below names the changelog entry with its detai
 { "projects": { "default": "spheres-character-sheet" } }
 ```
 
-`firestore.rules` (copied from the repository on 2026-11-22; if they ever differ, the repository file wins)
+`firestore.rules` (copied from the repository on 2026-12-26; if they ever differ, the repository file wins)
 ```
 rules_version = '2';
 service cloud.firestore {
@@ -748,8 +752,12 @@ service cloud.firestore {
     match /users/{uid}/characters/{charId} {
       allow read, delete: if request.auth != null && request.auth.uid == uid;
       // A character is saved either compressed (z: gzip bytes, about 1 MB) or as plain text (json, older versions),
-      // with its portrait beside it as picture bytes (img, since 2026-11-22).
+      // with its portrait beside it as picture bytes (img, since 2026-11-22). Only the fields the sheet writes (cloudRec in
+      // core.js, put in cloud.js): a new field must be added here too, or every save is refused. The rules go live before
+      // the page, and tabs stay open on older versions, so never drop a field that an older version writes.
       allow create, update: if request.auth != null && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['app', 'v', 'z', 'enc', 'json', 'img', 'name', 'summary', 'pic', 'savedAt',
+            'meta', 'level', 'parties', 'updatedAt'])
         && ((request.resource.data.z is bytes && request.resource.data.z.size() < 1000000)
             || (request.resource.data.json is string && request.resource.data.json.size() < 900000))
         && imgOk(request.resource.data);
@@ -804,6 +812,26 @@ service cloud.firestore {
         && request.resource.data.owner == request.auth.uid && copyOk(request.resource.data);
       allow update: if signedIn() && resource.data.owner == request.auth.uid
         && request.resource.data.owner == request.auth.uid && copyOk(request.resource.data);
+      allow delete: if signedIn() && resource.data.owner == request.auth.uid;
+    }
+
+    // Portraits (2026-11-25): one picture per document, pics/<picture id>-<part>: c the card, b the sharp crop, f the whole
+    // picture. Anyone with the id can read one (like a share link): the id travels only inside the character, so only people
+    // who can see the character have it. Nobody can list them. Only the player who made a picture writes or deletes it, and
+    // its card is made first: the other parts can only be added by the card's owner, so nobody else can slip a picture in.
+    function picOk(d, id) {
+      return d.keys().hasOnly(['owner', 'pic', 'updatedAt']) && d.owner == request.auth.uid && d.pic is bytes
+        && ((id.matches('.*-c') && d.pic.size() < 160000)
+          || (id.matches('.*-b') && d.pic.size() < 460000)
+          || (id.matches('.*-f') && d.pic.size() < 960000));
+    }
+    match /pics/{id} {
+      allow get: if true;
+      allow list: if false;
+      allow create: if signedIn() && id.matches('[A-Za-z0-9]{16,40}-[cbf]') && picOk(request.resource.data, id)
+        && (id.matches('.*-c')
+          || get(/databases/$(database)/documents/pics/$(id.split('-')[0] + '-c')).data.owner == request.auth.uid);
+      allow update: if signedIn() && resource.data.owner == request.auth.uid && picOk(request.resource.data, id);
       allow delete: if signedIn() && resource.data.owner == request.auth.uid;
     }
 
@@ -901,6 +929,17 @@ const firebaseConfig = {
 
 Moved here from "Open items and ideas" on 2026-11-19, word for word. Entry dates are when the work was done; the order is
 roughly newest first, as it was kept. Anything still open from these entries is listed under "Open items and ideas".
+
+- **Four small fixes (2026-12-26, owner's go-ahead).** Nothing on screen changes except where the wiki links point.
+  - **Saved characters hold only known fields:** `users/{uid}/characters/{id}` in `firestore.rules` checked sizes only and took any
+    extra field. Now `hasOnly` the 14 fields the sheet writes: `app v z enc json img name summary pic savedAt meta level parties
+    updatedAt`. The list was checked against every version of `cloudRec` and `put` in the repository's history, since the rules go
+    live before the page and old tabs stay open. `rules-check.js` +9 (each form a version has written, and extra fields refused).
+  - **`fuzz-check.js` reads the repository's own wiki text:** it opens the page from `file://`, which fetches `talents/` and
+    `classes/` from the live site; routes now answer from `public/`, as in `check.js`. +1 check that they were used.
+  - **Wiki links are https** (`WK_WIKI` in talents.js). The `url` lines in `public/talents/*.json` still say http; nothing reads them.
+  - **Invite codes evenly random:** `rnd()` in cloud.js took `byte % 57`, which made the first 28 characters a little likelier.
+    Bytes from 228 up are drawn again. Same length and alphabet, and old codes keep working. `party-check.js` +1.
 
 - **Scripts in their own files, script policy enforced (2026-12-02, owner's request; stage 2 of splitting the page).** Nothing on
   screen changes. `index.html` is now the HTML and the CSS (27 KB); the code moved, byte for byte, into `public/js/`.
